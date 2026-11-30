@@ -12,14 +12,18 @@ import { GridMixChart } from '@/features/carbon/components/GridMixChart';
 import { HeatMap } from '@/features/carbon/components/HeatMap';
 import { HourlyTimeline } from '@/features/carbon/components/HourlyTimeline';
 import { RegionComparison } from '@/features/carbon/components/RegionComparison';
+import { useSimulationConfig } from '@/features/optimization/hooks/useOptimization';
 
 export function CarbonAnalyticsPage() {
   const { selectedZone, setSelectedZone } = useZone();
   const { data: carbon, isLoading, isError, refetch } = useCarbon(selectedZone);
+  const { data: simulationConfig } = useSimulationConfig();
+
+  const threshold = simulationConfig?.lowCarbonThreshold ?? 380;
 
   if (isLoading) {
     return (
-      <div className="page-shell page-stack max-w-[1650px] mx-auto">
+      <div className="page-shell page-stack">
         <LoadingSkeleton count={1} height="h-14" variant="row" />
         <div className="card-grid card-grid-sm-2 card-grid-lg-4">
           <LoadingSkeleton count={4} height="h-28" />
@@ -39,9 +43,14 @@ export function CarbonAnalyticsPage() {
 
   const current = carbon.current.carbonIntensity;
   const isOptimal = current < 180;
+  const forecastIntensities = carbon.forecast
+    .map((point) => point.carbonIntensity)
+    .filter((intensity) => Number.isFinite(intensity));
+  const peak = forecastIntensities.length ? Math.max(...forecastIntensities) : null;
+  const lowest = forecastIntensities.length ? Math.min(...forecastIntensities) : null;
 
   return (
-    <div className="page-shell page-stack max-w-[1650px] mx-auto">
+    <div className="page-shell page-stack">
 
       {/* ── Header ─────────────────────────────────────────────────────────── */}
       <div className="page-header">
@@ -49,7 +58,7 @@ export function CarbonAnalyticsPage() {
           <h1 className="page-header-title heading-row">
             Carbon Analytics
             <span className="ds-badge bg-blue-500/10 text-blue-400 border-blue-500/20">
-              Live Grid Telemetry
+              {carbon.isSimulated ? 'Simulated carbon data' : 'Provider carbon data'}
             </span>
           </h1>
           <p className="page-header-subtitle">
@@ -79,8 +88,8 @@ export function CarbonAnalyticsPage() {
         <MetricCard
           title="Current Carbon"
           value={current}
-          unit="gCO₂/kWh"
-          subtitle={isOptimal ? 'Optimal grid range' : 'Above threshold'}
+          unit="gCO₂e/kWh"
+          subtitle={`${carbon.isSimulated ? 'Simulated data · ' : 'Provider-reported data · '}${isOptimal ? 'Optimal grid range' : 'Above threshold'}`}
           icon={Activity}
           iconColor={isOptimal ? 'text-green-400' : 'text-amber-400'}
           iconBg={isOptimal ? 'bg-green-500/10 border-green-500/20' : 'bg-amber-500/10 border-amber-500/20'}
@@ -89,21 +98,20 @@ export function CarbonAnalyticsPage() {
 
         <MetricCard
           title="Renewable Mix"
-          value="62"
+          value="—"
           unit="%"
-          subtitle="High solar & wind share"
+          subtitle="Not provided by the current carbon data source"
           icon={Leaf}
           iconColor="text-green-400"
           iconBg="bg-green-500/10 border-green-500/20"
           accentClass="metric-accent-green"
-          trend={{ value: '4% vs last week', positive: true }}
         />
 
         <MetricCard
           title="24h Peak Carbon"
-          value="340"
-          unit="gCO₂/kWh"
-          subtitle="Thermal peak at 19:00"
+          value={peak ?? '—'}
+          unit="gCO₂e/kWh"
+          subtitle={peak === null ? 'No forecast data available' : 'Highest returned forecast value'}
           icon={Zap}
           iconColor="text-rose-400"
           iconBg="bg-rose-500/10 border-rose-500/20"
@@ -112,9 +120,9 @@ export function CarbonAnalyticsPage() {
 
         <MetricCard
           title="24h Lowest Carbon"
-          value="112"
-          unit="gCO₂/kWh"
-          subtitle="Solar trough at 13:00"
+          value={lowest ?? '—'}
+          unit="gCO₂e/kWh"
+          subtitle={lowest === null ? 'No forecast data available' : 'Lowest returned forecast value'}
           icon={TrendingDown}
           iconColor="text-teal-400"
           iconBg="bg-teal-500/10 border-teal-500/20"
@@ -128,9 +136,9 @@ export function CarbonAnalyticsPage() {
           <div>
             <div className="flex items-center gap-2 mb-1">
               <Activity className="w-4 h-4 text-blue-400" />
-              <h3 className="text-[15px] font-bold text-white">Historical & Forecast Carbon Trend</h3>
+              <h3 className="card-heading-title">Historical & Forecast Carbon Trend</h3>
             </div>
-            <p className="text-xs text-slate-500">Past 12 hours vs next 24 hours carbon intensity curve</p>
+            <p className="card-description">Past 12 hours vs next 24 hours carbon intensity curve</p>
           </div>
           <div className="flex items-center gap-4 text-[11px] font-bold flex-shrink-0">
             <span className="flex items-center gap-1.5 text-blue-400">
@@ -150,18 +158,18 @@ export function CarbonAnalyticsPage() {
         <GlassCard>
           <div className="flex items-center gap-2 mb-1">
             <Zap className="w-4 h-4 text-amber-400" />
-            <h3 className="text-[15px] font-bold text-white">Generation Energy Mix</h3>
+            <h3 className="card-heading-title">Generation Energy Mix</h3>
           </div>
-          <p className="text-xs text-slate-500 mb-5">Breakdown of primary power generation sources</p>
+          <p className="card-description mb-5">Breakdown of primary power generation sources</p>
           <GridMixChart />
         </GlassCard>
 
         <GlassCard>
           <div className="flex items-center gap-2 mb-1">
             <Leaf className="w-4 h-4 text-green-400" />
-            <h3 className="text-[15px] font-bold text-white">Regional Benchmarking</h3>
+            <h3 className="card-heading-title">Regional Benchmarking</h3>
           </div>
-          <p className="text-xs text-slate-500 mb-5">Carbon intensity comparison across grid zones</p>
+          <p className="card-description mb-5">Carbon intensity comparison across grid zones</p>
           <RegionComparison />
         </GlassCard>
       </div>
@@ -169,12 +177,12 @@ export function CarbonAnalyticsPage() {
       {/* ── HeatMap & Hourly Timeline ───────────────────────────────────────── */}
       <div className="card-grid card-grid-lg-2">
         <GlassCard>
-          <HeatMap forecast={carbon.forecast} />
+          <HeatMap forecast={carbon.forecast} threshold={threshold} />
         </GlassCard>
 
         <GlassCard>
           <h3 className="text-[15px] font-bold text-white mb-4">Hourly Intensity Breakdown</h3>
-          <HourlyTimeline forecast={carbon.forecast} />
+          <HourlyTimeline forecast={carbon.forecast} threshold={threshold} />
         </GlassCard>
       </div>
     </div>

@@ -1,6 +1,7 @@
 /* eslint-disable react-refresh/only-export-components */
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { authService } from './authService';
+import { UNAUTHORIZED_EVENT } from '@/services/apiClient';
 import type { AuthSession, AuthUser } from './types';
 
 interface AuthContextValue {
@@ -14,7 +15,8 @@ interface AuthContextValue {
     password: string;
     first_name: string;
     last_name: string;
-    organization_name: string;
+    organization_name?: string;
+    invitation_code?: string;
   }) => Promise<AuthSession>;
   logout: () => void;
 }
@@ -67,7 +69,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     password: string;
     first_name: string;
     last_name: string;
-    organization_name: string;
+    organization_name?: string;
+    invitation_code?: string;
   }) => {
     const session = await authService.register(payload);
     authService.setSession(session);
@@ -81,6 +84,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(null);
     setToken(null);
   }, []);
+
+  useEffect(() => {
+    const handleUnauthorized = () => logout();
+    window.addEventListener(UNAUTHORIZED_EVENT, handleUnauthorized);
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, handleUnauthorized);
+  }, [logout]);
 
   const value = useMemo<AuthContextValue>(
     () => ({

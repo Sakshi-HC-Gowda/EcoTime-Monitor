@@ -12,9 +12,17 @@ EcoTime activity/recommendation event.
 
 from __future__ import annotations
 
+<<<<<<< HEAD
 from datetime import date, datetime, timedelta, timezone
 from uuid import uuid4
 
+=======
+import hashlib
+from datetime import date, datetime, timedelta, timezone
+from uuid import uuid4
+
+from sqlalchemy import inspect, text
+>>>>>>> 4872f898c06c06a6f5f19a1b189c06ca22d4a824
 from sqlalchemy.exc import IntegrityError
 
 from extensions import db
@@ -24,6 +32,10 @@ from models import (
     EcoPointTransaction,
     SustainabilityScore,
     Badge,
+<<<<<<< HEAD
+=======
+    User,
+>>>>>>> 4872f898c06c06a6f5f19a1b189c06ca22d4a824
 )
 
 from config.scoring_rules import (
@@ -75,6 +87,16 @@ def award_points(
             f"Activity '{activity_id}' does not exist."
         )
 
+<<<<<<< HEAD
+=======
+    # Validate organization consistency
+    if organization_id is not None and activity.organization_id is not None:
+        if str(activity.organization_id) != str(organization_id):
+            raise ValueError(
+                f"Activity '{activity_id}' does not belong to organization '{organization_id}'."
+            )
+
+>>>>>>> 4872f898c06c06a6f5f19a1b189c06ca22d4a824
     # ---------------------------------------------------------
     # 2. Verify the exact ActivityHistory event
     # ---------------------------------------------------------
@@ -101,7 +123,11 @@ def award_points(
             f"for activity '{activity_id}'."
         )
 
+<<<<<<< HEAD
         # ---------------------------------------------------------
+=======
+    # ---------------------------------------------------------
+>>>>>>> 4872f898c06c06a6f5f19a1b189c06ca22d4a824
     # 3. Prevent duplicate and near-duplicate rewards
     # ---------------------------------------------------------
 
@@ -118,6 +144,22 @@ def award_points(
     if existing:
         return None
 
+<<<<<<< HEAD
+=======
+    # Activity-level idempotency: prevent multiple rewards of the same type for one activity
+    if activity_id is not None:
+        existing_activity_reward = (
+            EcoPointTransaction.query
+            .filter_by(
+                activity_id=activity_id,
+                event_type=event_type,
+            )
+            .first()
+        )
+        if existing_activity_reward is not None:
+            return None
+
+>>>>>>> 4872f898c06c06a6f5f19a1b189c06ca22d4a824
     # Prevent repeated scoring of near-identical activity events
     # within the configured anti-gaming time window.
     near_duplicate_window = get_anti_gaming_rule(
@@ -155,11 +197,28 @@ def award_points(
         if recent_transaction is not None:
             return None
 
+<<<<<<< HEAD
        # ---------------------------------------------------------
     # 4. Apply daily and weekly EcoPoints caps
     # ---------------------------------------------------------
 
     now = datetime.now(timezone.utc)
+=======
+    # ---------------------------------------------------------
+    # 4. Apply daily and weekly EcoPoints caps (serialized)
+    # ---------------------------------------------------------
+
+    # Serialize concurrent point awards for the same user row
+    if str(user_id).isdigit():
+        db.session.query(User).filter_by(id=int(user_id)).with_for_update().first()
+
+    # Serialize concurrent point awards for the same user row
+    if str(user_id).isdigit():
+        db.session.query(User).filter_by(id=int(user_id)).with_for_update().first()
+
+    now = datetime.now(timezone.utc)
+    today = now.date()
+>>>>>>> 4872f898c06c06a6f5f19a1b189c06ca22d4a824
 
     # -------------------------
     # Daily cap
@@ -191,7 +250,10 @@ def award_points(
     if daily_points + points > daily_cap:
         return None
 
+<<<<<<< HEAD
 
+=======
+>>>>>>> 4872f898c06c06a6f5f19a1b189c06ca22d4a824
     # -------------------------
     # Weekly cap
     # -------------------------
@@ -222,11 +284,26 @@ def award_points(
         return None
 
     # ---------------------------------------------------------
+<<<<<<< HEAD
     # 5. Create immutable transaction
     # ---------------------------------------------------------
 
     transaction = EcoPointTransaction(
         id=str(uuid4()),
+=======
+    # 5. Create immutable transaction with stable identity
+    # ---------------------------------------------------------
+
+    # Deterministic stable primary key for activity completion events
+    if activity_id is not None:
+        digest = hashlib.sha256(f"{activity_id}:{event_type}".encode("utf-8")).hexdigest()[:32]
+        tx_id = f"tx-{digest}"
+    else:
+        tx_id = str(uuid4())
+
+    transaction = EcoPointTransaction(
+        id=tx_id,
+>>>>>>> 4872f898c06c06a6f5f19a1b189c06ca22d4a824
         user_id=user_id,
         organization_id=organization_id,
         activity_id=activity_id,
@@ -237,12 +314,22 @@ def award_points(
         description=description,
     )
 
+<<<<<<< HEAD
     db.session.add(transaction)
 
     try:
         db.session.flush()
     except IntegrityError:
         db.session.rollback()
+=======
+    # Use a savepoint so that an unexpected IntegrityError rolls back
+    # ONLY the savepoint, never the surrounding outer transaction.
+    try:
+        with db.session.begin_nested():
+            db.session.add(transaction)
+            db.session.flush()
+    except IntegrityError:
+>>>>>>> 4872f898c06c06a6f5f19a1b189c06ca22d4a824
         return None
 
     # ---------------------------------------------------------
@@ -273,11 +360,17 @@ def award_points(
     score.score += points
 
     # ---------------------------------------------------------
+<<<<<<< HEAD
     # 7. Update sustainability streak
     # ---------------------------------------------------------
 
     today = date.today()
 
+=======
+    # 7. Update sustainability streak (explicit UTC date policy)
+    # ---------------------------------------------------------
+
+>>>>>>> 4872f898c06c06a6f5f19a1b189c06ca22d4a824
     if score.last_sustainable_date is None:
         score.current_streak = 1
 
@@ -306,6 +399,10 @@ def award_points(
     )
 
     db.session.flush()
+<<<<<<< HEAD
+=======
+    db.session.commit()
+>>>>>>> 4872f898c06c06a6f5f19a1b189c06ca22d4a824
 
     return transaction
 
@@ -431,4 +528,26 @@ def get_user_score(user_id: str) -> dict | None:
     if score is None:
         return None
 
+<<<<<<< HEAD
     return score.to_dict()
+=======
+    payload = score.to_dict()
+    column_names = {
+        column["name"]
+        for column in inspect(db.engine).get_columns("sustainability_scores")
+    }
+    if "global_leaderboard_opt_in" in column_names:
+        payload["globalLeaderboardOptIn"] = bool(
+            db.session.execute(
+                text(
+                    """
+                    SELECT global_leaderboard_opt_in
+                    FROM sustainability_scores
+                    WHERE user_id = :user_id
+                    """
+                ),
+                {"user_id": user_id},
+            ).scalar()
+        )
+    return payload
+>>>>>>> 4872f898c06c06a6f5f19a1b189c06ca22d4a824

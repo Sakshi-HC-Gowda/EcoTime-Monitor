@@ -26,14 +26,18 @@ import {
 } from 'lucide-react';
 
 import { useCarbon, useGreenWindows } from '@/features/carbon/hooks/useCarbon';
+import { DEFAULT_GREEN_WINDOW_THRESHOLD } from '@/constants/carbon';
 import { useZone } from '@/app/ZoneProvider';
 import { GreenWindowsList } from '@/features/carbon/components/GreenWindowsList';
 import { useActivitiesQuery } from '@/features/activities/hooks/useActivitiesQuery';
 import { GlassCard } from '@/components/ui/GlassCard';
 import { MetricCard } from '@/components/ui/MetricCard';
+import { Button } from '@/components/ui/Button';
 import { LoadingSkeleton } from '@/components/ui/LoadingSkeleton';
 import { ErrorState } from '@/components/ui/ErrorState';
 import { StatusBadge } from '@/components/ui/StatusBadge';
+import { getEstimatedEcoScore } from '@/features/activities/utils/activityMetrics';
+import { useLatestOptimization, useSimulationConfig } from '@/features/optimization/hooks/useOptimization';
 import { useAuth } from '@/features/auth/AuthProvider';
 
 type CustomTooltipProps = {
@@ -53,7 +57,7 @@ function CustomTooltip({ active, payload, label }: CustomTooltipProps) {
   return (
     <div className="bg-[#0c1322] border border-white/[0.12] rounded-xl px-3.5 py-2.5 shadow-2xl text-xs">
       <p className="text-slate-400 mb-1 font-medium">{label}</p>
-      <p className="text-purple-400 font-bold">{display} <span className="text-slate-500 font-normal">gCO₂/kWh</span></p>
+      <p className="text-purple-400 font-bold">{display} <span className="text-slate-500 font-normal">gCO₂e/kWh</span></p>
     </div>
   );
 }
@@ -63,12 +67,17 @@ export function DashboardPage() {
   const { selectedZone } = useZone();
   const { user } = useAuth();
   const { data: carbon, isLoading: carbonLoading, isError: carbonError, refetch: refetchCarbon } = useCarbon(selectedZone);
-  const { data: windows, isLoading: windowsLoading } = useGreenWindows(selectedZone, 180);
   const { data: activitiesData, isLoading: activitiesLoading } = useActivitiesQuery(1, 10);
+  const { data: simulationConfig } = useSimulationConfig();
+  const { data: windows, isLoading: windowsLoading, isError: windowsError } = useGreenWindows(
+    selectedZone,
+    simulationConfig?.lowCarbonThreshold ?? 180,
+  );
+  const { data: latestOptimization } = useLatestOptimization(user?.id ?? null);
 
-  if (carbonLoading || windowsLoading) {
+  if (carbonLoading) {
     return (
-      <div className="page-shell page-stack p-6 space-y-6">
+      <div className="page-shell page-stack">
         <LoadingSkeleton count={1} height="h-24" />
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
           <LoadingSkeleton count={4} height="h-32" />
@@ -80,14 +89,16 @@ export function DashboardPage() {
 
   if (carbonError || !carbon) {
     return (
-      <div className="page-shell p-6">
+      <div className="page-shell">
         <ErrorState onRetry={() => refetchCarbon()} />
       </div>
     );
   }
 
   const currentIntensity = carbon.current.carbonIntensity;
-  const isLow = currentIntensity < 180;
+  const isLow = currentIntensity <= (
+    simulationConfig?.lowCarbonThreshold ?? DEFAULT_GREEN_WINDOW_THRESHOLD
+  );
 
   const activities = activitiesData?.items ?? [];
   const greenWindows = windows ?? [];
@@ -113,8 +124,22 @@ export function DashboardPage() {
     intensity: pt.carbonIntensity,
   }));
 
-  // EcoScore calculation
-  const ecoScore = Math.max(10, Math.min(99, Math.round(100 - (currentIntensity / 400) * 100)));
+  // Match the recommendation formula and average over the activities currently shown.
+  const ecoScores = activities
+    .map((task) => getEstimatedEcoScore(
+      task,
+      currentIntensity,
+      simulationConfig?.baselineIntensity ?? 380,
+    ))
+    .filter((score): score is number => score !== null);
+  const ecoScore = ecoScores.length
+    ? Math.round((ecoScores.reduce((sum, score) => sum + score, 0) / ecoScores.length) * 10) / 10
+    : null;
+  const savings = latestOptimization?.response.savings;
+  const validSavings = savings
+    && Number.isFinite(savings.totalSavedCo2)
+    && Number.isFinite(savings.baselineCo2)
+    && savings.baselineCo2 > 0;
 
   // Donut chart data for Activity Lifecycle
   const pieData = [
@@ -132,7 +157,7 @@ export function DashboardPage() {
   });
 
   return (
-    <div className="page-shell page-stack" style={{ maxWidth: '1440px' }}>
+    <div className="page-shell page-stack">
       {/* ------------------------------------------------------------------ */}
       {/* Header                                                             */}
       {/* ------------------------------------------------------------------ */}
@@ -140,7 +165,7 @@ export function DashboardPage() {
       <div className="flex flex-col gap-6 rounded-2xl border border-white/[0.07] bg-gradient-to-r from-[#0b1424] via-[#09111e] to-[#070c14] p-8 shadow-xl backdrop-blur-md sm:p-10 lg:flex-row lg:items-center lg:justify-between mb-8">
         <div>
           <h1 className="flex items-center gap-3 text-3xl font-extrabold tracking-tight text-white sm:text-4xl mb-2">
-            Good Evening, {user?.firstName || 'User'}!{' '}
+            Welcome, {user?.firstName || 'User'}!{' '}
             <span className="inline-block animate-pulse">
               👋
             </span>
@@ -178,9 +203,8 @@ export function DashboardPage() {
             <div className="w-6 h-6 rounded-lg bg-emerald-500/20 flex items-center justify-center">
               <Leaf size={14} className="text-emerald-400" />
             </div>
-            <span>Live Monitoring</span>
+            <span>{carbon.isSimulated ? 'Simulated Monitoring' : 'Live Provider Monitoring'}</span>
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
-            <span className="text-slate-400 font-normal">Grid: {selectedZone}</span>
           </div>
         </div>
       </div>
@@ -190,18 +214,17 @@ export function DashboardPage() {
         <MetricCard
           title="Current Carbon"
           value={currentIntensity}
-          unit="gCO₂/kWh"
-          subtitle={isLow ? 'Below threshold — optimal' : 'Above threshold — moderate'}
+          unit="gCO₂e/kWh"
+          subtitle={`${carbon.isSimulated ? 'Simulated' : 'Provider-reported'} · ${isLow ? 'Below threshold' : 'Above threshold'}`}
           icon={Zap}
           iconColor="text-amber-400"
           iconBg="bg-amber-500/15 border-amber-500/30"
-          trend={{ value: '12% vs yesterday', positive: false }}
           onClick={() => navigate('/carbon')}
         />
         <MetricCard
           title="EcoScore"
-          value={`${ecoScore} / 100`}
-          subtitle="Optimization rating"
+          value={ecoScore === null ? '—' : `${ecoScore.toFixed(1)} / 100`}
+          subtitle={ecoScore === null ? 'No activities available' : `Average of ${ecoScores.length} listed activities`}
           icon={Leaf}
           iconColor="text-emerald-400"
           iconBg="bg-emerald-500/15 border-emerald-500/30"
@@ -209,9 +232,15 @@ export function DashboardPage() {
         />
         <MetricCard
           title="Carbon Saved"
-          value="4.82"
-          unit="kg CO₂"
-          subtitle="Cumulative via scheduling"
+          value={validSavings ? savings.totalSavedCo2.toFixed(1) : '—'}
+          unit={validSavings ? 'gCO₂e' : undefined}
+          subtitle={
+            validSavings
+              ? savings.totalSavedCo2 < 0
+                ? 'Estimated emissions increase'
+                : 'Estimated savings from latest optimization'
+              : 'No valid optimization result yet'
+          }
           icon={Leaf}
           iconColor="text-emerald-400"
           iconBg="bg-emerald-500/15 border-emerald-500/30"
@@ -323,13 +352,15 @@ export function DashboardPage() {
               </div>
             </div>
 
-            <button
+            <Button
+              type="button"
+              size="sm"
+              className="flex-shrink-0 bg-emerald-500 from-emerald-500 to-emerald-500 text-slate-950 hover:bg-emerald-400 hover:brightness-100"
               onClick={() => navigate('/activities')}
-              className="px-5 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold transition-all shadow-lg shadow-emerald-500/25 flex items-center gap-2 flex-shrink-0 cursor-pointer"
+              iconLeft={<Plus />}
             >
-              <Plus size={16} />
-              <span>New Activity</span>
-            </button>
+              New Activity
+            </Button>
           </div>
 
           {/* Green Time Windows */}
@@ -344,7 +375,11 @@ export function DashboardPage() {
               </span>
             </div>
 
-            <GreenWindowsList windows={greenWindows.slice(0, 5)} />
+            <GreenWindowsList
+              windows={greenWindows.slice(0, 5)}
+              isLoading={windowsLoading}
+              isError={windowsError}
+            />
           </GlassCard>
 
         </div>
@@ -485,8 +520,9 @@ export function DashboardPage() {
             </div>
             <div className="p-4 rounded-xl bg-purple-500/[0.08] border border-purple-500/25">
               <p className="text-xs text-slate-200 leading-relaxed">
-                Delay batch training by <span className="text-white font-semibold">2 hours</span> to utilize Green Window GW-104.
-                Estimated saving: <span className="text-emerald-400 font-bold">42% carbon</span>.
+                Current grid intensity is <span className="text-white font-semibold">{currentIntensity.toFixed(1)} gCO2e/kWh</span>
+                {' '}({carbon.isSimulated ? 'simulated carbon data' : 'provider-reported data'}).
+                {' '}Estimated savings are reported by the optimizer only when a baseline and recommended window can be compared.
               </p>
             </div>
           </GlassCard>
@@ -511,7 +547,7 @@ export function DashboardPage() {
                     >
                       <div className="min-w-0 pr-2">
                         <p className="font-semibold text-white truncate">{act.name}</p>
-                        <p className="text-[10px] text-slate-400 mt-0.5">{act.duration} min · {act.powerDraw}W</p>
+                        <p className="text-[10px] text-slate-400 mt-0.5">{act.duration} min estimated · {act.powerDraw} W assumed</p>
                       </div>
                       <StatusBadge status={act.status} />
                     </div>

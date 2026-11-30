@@ -41,6 +41,10 @@ export interface SustainabilityScore {
   lastSustainableDate: string | null;
   createdAt: string;
   updatedAt: string;
+<<<<<<< HEAD
+=======
+  leaderboardOptIn?: boolean;
+>>>>>>> 4872f898c06c06a6f5f19a1b189c06ca22d4a824
 }
 
 export interface UserBadge {
@@ -56,6 +60,10 @@ export interface UserBadge {
 export interface LeaderboardEntry {
   rank: number;
   userId: string;
+<<<<<<< HEAD
+=======
+  displayName: string | null;
+>>>>>>> 4872f898c06c06a6f5f19a1b189c06ca22d4a824
   score: number;
   totalPoints: number;
   currentStreak: number;
@@ -140,10 +148,11 @@ class ApiClient {
   // Activity Endpoints
   // ========================================================================
 
-  async createTask(task: CreateTaskRequest): Promise<ApiResponse<Task>> {
+  async createTask(task: CreateTaskRequest, idempotencyKey?: string): Promise<ApiResponse<Task>> {
     return this.request<Task>('/activities', {
       method: 'POST',
       body: JSON.stringify(task),
+      headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
     });
   }
 

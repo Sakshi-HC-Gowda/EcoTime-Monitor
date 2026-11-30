@@ -1,5 +1,6 @@
 import { Key, Settings as SettingsIcon, CheckCircle2, RotateCcw, AlertTriangle } from 'lucide-react';
 import { GRID_ZONES } from '../services/electricityMaps';
+import { Button } from './ui/Button';
 
 interface SettingsProps {
   apiKey: string;
@@ -7,11 +8,18 @@ interface SettingsProps {
   lowCarbonThreshold: number;
   baselineIntensity: number;
   onApiKeyChange: (key: string) => void;
+  onApiKeySave: () => void;
+  canEditCredential: boolean;
+  canEditThreshold: boolean;
+  credentialConfigured: boolean | null;
+  credentialLoading: boolean;
+  credentialError: string | null;
+  carbonError: string | null;
   onZoneChange: (zone: string) => void;
   onThresholdChange: (threshold: number) => void;
   onBaselineChange: (baseline: number) => void;
   onResetStatistics: () => void;
-  isSimulated: boolean;
+  isSimulated: boolean | null;
 }
 
 export const Settings: React.FC<SettingsProps> = ({
@@ -20,6 +28,13 @@ export const Settings: React.FC<SettingsProps> = ({
   lowCarbonThreshold,
   baselineIntensity,
   onApiKeyChange,
+  onApiKeySave,
+  canEditCredential,
+  canEditThreshold,
+  credentialConfigured,
+  credentialLoading,
+  credentialError,
+  carbonError,
   onZoneChange,
   onThresholdChange,
   onBaselineChange,
@@ -29,25 +44,15 @@ export const Settings: React.FC<SettingsProps> = ({
   const currentZone = GRID_ZONES.find(z => z.id === selectedZone) || GRID_ZONES[0];
 
   return (
-    <div className="glass-panel settings-panel" style={{ maxWidth: '800px', margin: '0 auto' }}>
+    <div className="glass-panel settings-panel w-full">
       
-      <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '10px' }}>
-        <div style={{
-          width: '38px',
-          height: '38px',
-          borderRadius: '10px',
-          background: 'var(--blue-glow)',
-          border: '1px solid var(--blue-border)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          color: 'var(--blue)'
-        }}>
-          <SettingsIcon size={20} />
+      <div className="cluster mb-2.5">
+        <div className="ds-icon-box bg-[var(--blue-glow)] border-[var(--blue-border)] text-[var(--blue)]">
+          <SettingsIcon className="ds-icon-lg" />
         </div>
         <div>
-          <h2 style={{ fontSize: '20px', fontWeight: '700' }}>Platform Configuration Settings</h2>
-          <p style={{ fontSize: '13px', color: 'var(--text-muted)' }}>Configure connection, threshold standards, and simulator states</p>
+          <h2 className="card-title">Platform Configuration Settings</h2>
+          <p className="caption">Configure connection, threshold standards, and simulator states</p>
         </div>
       </div>
 
@@ -60,8 +65,8 @@ export const Settings: React.FC<SettingsProps> = ({
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           <p style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
-            EcoTime can communicate with the live Electricity Maps API to fetch real, current carbon intensity data.
-            If left empty, the platform operates in <strong>Simulation Mode</strong> using high-fidelity mathematical models.
+            Organization admins can save the provider credential securely on the server. The token is never returned
+            to the browser, and the status below reflects the carbon data source actually returned by the backend.
           </p>
 
           <div className="input-group">
@@ -72,24 +77,59 @@ export const Settings: React.FC<SettingsProps> = ({
                 placeholder="Enter Electricity Maps API auth-token..."
                 value={apiKey}
                 onChange={(e) => onApiKeyChange(e.target.value)}
+                disabled={!canEditCredential || credentialLoading}
                 style={{ flex: 1, fontFamily: 'monospace' }}
               />
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                onClick={onApiKeySave}
+                disabled={!canEditCredential || credentialLoading || !apiKey.trim()}
+              >
+                {credentialLoading ? 'Saving...' : 'Save'}
+              </Button>
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '10px 14px', borderRadius: '8px', background: isSimulated ? 'var(--amber-glow)' : 'var(--green-glow)', border: isSimulated ? '1px solid var(--amber-border)' : '1px solid var(--green-border)' }}>
-            {isSimulated ? (
+          <p style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
+            {credentialLoading
+              ? 'Checking secure provider configuration...'
+              : credentialConfigured === true
+                ? 'A provider credential is configured. The stored token is not displayed.'
+                : credentialConfigured === false
+                  ? 'No organization provider credential is configured. The server environment fallback may still apply.'
+                  : 'Provider credential status is unavailable.'}
+          </p>
+          {credentialError && (
+            <p style={{ fontSize: '12px', color: 'var(--rose)' }}>{credentialError}</p>
+          )}
+          {carbonError && (
+            <p style={{ fontSize: '12px', color: 'var(--amber)' }}>
+              Latest carbon provider status: {carbonError}
+            </p>
+          )}
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '10px 14px', borderRadius: '8px', background: isSimulated === false ? 'var(--green-glow)' : 'var(--amber-glow)', border: isSimulated === false ? '1px solid var(--green-border)' : '1px solid var(--amber-border)' }}>
+            {isSimulated === true ? (
               <>
                 <AlertTriangle size={18} style={{ color: 'var(--amber)' }} />
                 <span style={{ fontSize: '12px', color: 'var(--text-primary)' }}>
-                  <strong>Simulation Mode Active:</strong> Running off regional generation cycle models. No API Key required.
+                  <strong>Simulated carbon data:</strong> Regional generation cycle estimates are in use.
+                </span>
+              </>
+            ) : isSimulated === false ? (
+              <>
+                <CheckCircle2 size={18} style={{ color: 'var(--green)' }} />
+                <span style={{ fontSize: '12px', color: 'var(--text-primary)' }}>
+                  <strong>Provider-reported carbon data:</strong> The backend returned live grid data.
                 </span>
               </>
             ) : (
               <>
-                <CheckCircle2 size={18} style={{ color: 'var(--green)' }} />
+                <AlertTriangle size={18} style={{ color: 'var(--amber)' }} />
                 <span style={{ fontSize: '12px', color: 'var(--text-primary)' }}>
-                  <strong>Live Connection Ready:</strong> Electricity Maps API endpoints enabled. Running off real-world grid data.
+                  <strong>Carbon data unavailable:</strong> Live or simulated data source could not be confirmed.
                 </span>
               </>
             )}
@@ -128,11 +168,11 @@ export const Settings: React.FC<SettingsProps> = ({
             </div>
             <div>
               <span style={{ color: 'var(--text-muted)' }}>Jitter / Noise Factor:</span><br />
-              <strong>±{currentZone.noise} g/kWh</strong>
+              <strong>±{currentZone.noise} gCO₂e/kWh</strong>
             </div>
             <div>
               <span style={{ color: 'var(--text-muted)' }}>Daily Variance Amplitude:</span><br />
-              <strong>{currentZone.amplitude} g/kWh</strong>
+              <strong>{currentZone.amplitude} gCO₂e/kWh</strong>
             </div>
           </div>
         </div>
@@ -155,6 +195,7 @@ export const Settings: React.FC<SettingsProps> = ({
               step="5"
               value={lowCarbonThreshold}
               onChange={(e) => onThresholdChange(Number(e.target.value))}
+              disabled={!canEditThreshold}
             />
             <p style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
               Defines the boundary below which the scheduler classifies a time slot as a "Green Window".
@@ -164,7 +205,7 @@ export const Settings: React.FC<SettingsProps> = ({
           <div className="input-group">
             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
               <label>Baseline Grid Intensity: <strong>{baselineIntensity} gCO₂e/kWh</strong></label>
-              <span style={{ fontSize: '11px', color: 'var(--rose)', fontWeight: 'bold' }}>Dirty Peak reference</span>
+              <span style={{ fontSize: '11px', color: 'var(--rose)', fontWeight: 'bold' }}>Comparison assumption</span>
             </div>
             <input
               type="range"
@@ -175,7 +216,7 @@ export const Settings: React.FC<SettingsProps> = ({
               onChange={(e) => onBaselineChange(Number(e.target.value))}
             />
             <p style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-              Used to calculate relative carbon savings. Represents the average carbon intensity of standard computing peak grid (e.g. running jobs immediately with no carbon awareness).
+              This prefilled reference is used for comparison, not a live grid measurement. Keep the provided default unless you have a documented baseline.
             </p>
           </div>
 
@@ -191,14 +232,15 @@ export const Settings: React.FC<SettingsProps> = ({
               Reset total carbon savings, clear active task registers, and restore default tasks checklist.
             </p>
           </div>
-          <button 
-            type="button" 
-            className="btn btn-rose" 
-            style={{ fontSize: '12px', padding: '8px 16px' }}
+          <Button
+            type="button"
+            variant="danger"
+            size="sm"
             onClick={onResetStatistics}
+            iconLeft={<RotateCcw />}
           >
-            <RotateCcw size={14} /> Reset Simulation Statistics
-          </button>
+            Reset Simulation Statistics
+          </Button>
         </div>
       </div>
 

@@ -22,7 +22,11 @@ from config.scoring_rules import SCORING_RULES, get_points
 
 @pytest.fixture
 def app():
+<<<<<<< HEAD
     app = create_app()
+=======
+    app = create_app("testing")
+>>>>>>> 4872f898c06c06a6f5f19a1b189c06ca22d4a824
 
     app.config.update(
         TESTING=True,
@@ -42,6 +46,10 @@ def activity(app):
     with app.app_context():
         activity = Activity(
             id="test-activity-001",
+<<<<<<< HEAD
+=======
+            organization_id=1,
+>>>>>>> 4872f898c06c06a6f5f19a1b189c06ca22d4a824
             name="Test Green Activity",
             type="flexible",
             activity_type="file-upload",

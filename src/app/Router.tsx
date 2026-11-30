@@ -8,7 +8,10 @@ import { ForecastPage } from '@/pages/Forecast/ForecastPage';
 import { GreenWindowsPage } from '@/pages/GreenWindows/GreenWindowsPage';
 import { ActivitiesPage } from '@/pages/Activities/ActivitiesPage';
 import { OptimizationPage } from '@/pages/Optimization/OptimizationPage';
+<<<<<<< HEAD
 //import { SchedulerPage } from '@/pages/Scheduler/SchedulerPage';
+=======
+>>>>>>> 4872f898c06c06a6f5f19a1b189c06ca22d4a824
 import {SustainabilityPage}  from '@/pages/Sustainability/SustainabilityPage';
 import { SettingsPage } from '@/pages/Settings/SettingsPage';
 import { ProfilePage } from '@/pages/Profile/ProfilePage';

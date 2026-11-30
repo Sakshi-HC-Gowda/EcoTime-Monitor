@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import logging
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -24,7 +24,8 @@ from flask_cors import CORS
 from flask_jwt_extended import JWTManager
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
-from extensions import db
+from werkzeug.exceptions import RequestEntityTooLarge
+from extensions import db, migrate
 
 # Load backend/.env regardless of the directory used to start Flask.
 load_dotenv(Path(__file__).resolve().with_name(".env"))
@@ -84,6 +85,10 @@ def create_app(config_name: str | None = None) -> Flask:
         valid_database_prefixes = ("postgresql://", "postgresql+psycopg2://")
     if not database_url.startswith(valid_database_prefixes):
         raise RuntimeError("DATABASE_URL must use a PostgreSQL URL outside testing.")
+    if database_url.startswith("postgresql://"):
+        database_url = database_url.replace(
+            "postgresql://", "postgresql+psycopg2://", 1
+        )
 
     app.config.update(
         SECRET_KEY=secret_key,
@@ -92,6 +97,10 @@ def create_app(config_name: str | None = None) -> Flask:
         TESTING=config_name == "testing",
         SQLALCHEMY_DATABASE_URI=database_url,
         SQLALCHEMY_TRACK_MODIFICATIONS=False,
+        JWT_ACCESS_TOKEN_EXPIRES=timedelta(
+            minutes=max(5, int(os.getenv("JWT_ACCESS_TOKEN_EXPIRES_MINUTES", "480")))
+        ),
+        MAX_CONTENT_LENGTH=101 * 1024 * 1024,
         SQLALCHEMY_ENGINE_OPTIONS={
             "pool_pre_ping": True,
             "pool_recycle": 1800,
@@ -99,7 +108,31 @@ def create_app(config_name: str | None = None) -> Flask:
         DATABASE_AVAILABLE=False,
     )
 
-    JWTManager(app)
+    jwt = JWTManager(app)
+
+    @jwt.expired_token_loader
+    def expired_token(_jwt_header, _jwt_payload):
+        return jsonify({
+            "success": False,
+            "error": "Authentication token has expired",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }), 401
+
+    @jwt.invalid_token_loader
+    def invalid_token(_reason):
+        return jsonify({
+            "success": False,
+            "error": "Authentication token is invalid",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }), 401
+
+    @jwt.unauthorized_loader
+    def missing_token(_reason):
+        return jsonify({
+            "success": False,
+            "error": "Authentication required",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }), 401
     app.config["JWT_TOKEN_LOCATION"] = ["headers"]
     app.config["JWT_HEADER_NAME"] = "Authorization"
     app.config["JWT_HEADER_TYPE"] = "Bearer"
@@ -109,9 +142,14 @@ def create_app(config_name: str | None = None) -> Flask:
     # Database Initialisation
     # -----------------------------------------------------------------------
     db.init_app(app)
+    migrate.init_app(
+        app,
+        db,
+        directory=str(Path(__file__).resolve().with_name("migrations")),
+    )
 
     with app.app_context():
-        # Import models so SQLAlchemy registers them before create_all()
+        # Import models so SQLAlchemy and Alembic register the complete metadata.
         from models import (  # noqa: F401
             Activity,
             ActivityHistory,
@@ -124,16 +162,13 @@ def create_app(config_name: str | None = None) -> Flask:
             SustainabilityScore,
             Badge,
             User,
+            UploadRegistration,
         )
         try:
-            # Flask-SQLAlchemy delegates to SQLAlchemy's safe table check:
-            # create_all() creates only absent tables and never drops data.
-            db.create_all()
-            _ensure_organization_ownership_schema()
             db.session.execute(text("SELECT 1"))
             db.session.commit()
             app.config["DATABASE_AVAILABLE"] = True
-            logger.info("Database ready; tables verified/created")
+            logger.info("Database connection ready; apply migrations with 'flask db upgrade'")
         except SQLAlchemyError as error:
             db.session.rollback()
             logger.error("Database unavailable: %s", error)
@@ -141,19 +176,30 @@ def create_app(config_name: str | None = None) -> Flask:
     # -----------------------------------------------------------------------
     # CORS
     # -----------------------------------------------------------------------
+    default_origins = [
+        "http://localhost:5173",   # Vite dev server
+        "http://localhost:3000",   # Alt dev
+        "http://localhost:5000",   # Production build
+        "http://127.0.0.1:5173",
+    ]
+    # Deployed frontend origin(s): comma-separated, e.g. https://ecotime.vercel.app
+    extra_origins = [
+        origin.strip().rstrip("/")
+        for origin in os.getenv("CORS_ORIGINS", "").split(",")
+        if origin.strip()
+    ]
     CORS(app, resources={
         r"/api/*": {
-            "origins": [
-                "http://localhost:5173",   # Vite dev server
-                "http://localhost:3000",   # Alt dev
-                "http://localhost:5000",   # Production build
-                "http://127.0.0.1:5173",
-            ],
-            "methods": ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-            "allow_headers": ["Content-Type", "Authorization"],
+            "origins": default_origins + extra_origins,
+            "methods": ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+            "allow_headers": ["Content-Type", "Authorization", "Idempotency-Key"],
         }
     })
 
+<<<<<<< HEAD
+=======
+    # -----------------------------------------------------------------------
+>>>>>>> 4872f898c06c06a6f5f19a1b189c06ca22d4a824
        # -----------------------------------------------------------------------
     # Blueprint Registration
     # -----------------------------------------------------------------------
@@ -220,6 +266,8 @@ def create_app(config_name: str | None = None) -> Flask:
                 "activities": "/api/activities",
                 "scheduler": "/api/scheduler",
                 "upload": "/api/upload",
+                "upload_status": "/api/uploads/<id>",
+                "upload_history": "/api/activities/<id>/uploads",
                 "eco_score": "/api/eco-score",
                 "forecast": "/api/forecast",
                 "forecast_info": "/api/forecast/info",
@@ -241,6 +289,14 @@ def create_app(config_name: str | None = None) -> Flask:
             "detail": str(error),
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }), 400
+
+    @app.errorhandler(RequestEntityTooLarge)
+    def request_too_large(_error):
+        return jsonify({
+            "success": False,
+            "error": "Upload request exceeds the 100 MiB limit",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }), 413
 
     @app.errorhandler(404)
     def not_found(error):
@@ -271,12 +327,53 @@ def create_app(config_name: str | None = None) -> Flask:
 
 
 def _ensure_organization_ownership_schema() -> None:
-    """Add tenant ownership columns without guessing ownership for legacy rows."""
+    """Add tenant and scheduling-bound columns without guessing legacy ownership."""
     if db.engine.dialect.name != "postgresql":
         return
 
     db.session.execute(text(
         "ALTER TABLE activities ADD COLUMN IF NOT EXISTS organization_id INTEGER"
+    ))
+    db.session.execute(text(
+        "ALTER TABLE activities ADD COLUMN IF NOT EXISTS user_id INTEGER"
+    ))
+    db.session.execute(text(
+        "ALTER TABLE activities ADD COLUMN IF NOT EXISTS earliest_start TIMESTAMP WITH TIME ZONE"
+    ))
+    db.session.execute(text(
+        "ALTER TABLE activities ADD COLUMN IF NOT EXISTS scheduled_start_time TIMESTAMP WITH TIME ZONE"
+    ))
+    db.session.execute(text(
+        "ALTER TABLE activities ADD COLUMN IF NOT EXISTS expected_end_time TIMESTAMP WITH TIME ZONE"
+    ))
+    db.session.execute(text(
+        "ALTER TABLE upload_registrations ADD COLUMN IF NOT EXISTS scheduled_end_time TIMESTAMP WITH TIME ZONE"
+    ))
+    db.session.execute(text(
+        "ALTER TABLE activities ADD COLUMN IF NOT EXISTS execution_start_time TIMESTAMP WITH TIME ZONE"
+    ))
+    db.session.execute(text(
+        "ALTER TABLE activities ADD COLUMN IF NOT EXISTS deadline TIMESTAMP WITH TIME ZONE"
+    ))
+    db.session.execute(text(
+        "ALTER TABLE activities ADD COLUMN IF NOT EXISTS idempotency_key VARCHAR(128)"
+    ))
+    db.session.execute(text(
+        "ALTER TABLE activities ADD COLUMN IF NOT EXISTS request_fingerprint VARCHAR(64)"
+    ))
+    db.session.execute(text(
+        "ALTER TABLE upload_registrations ADD COLUMN IF NOT EXISTS idempotency_key VARCHAR(128)"
+    ))
+    db.session.execute(text(
+        "ALTER TABLE upload_registrations ADD COLUMN IF NOT EXISTS request_fingerprint VARCHAR(64)"
+    ))
+    db.session.execute(text(
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_activities_org_idempotency_key "
+        "ON activities (organization_id, idempotency_key)"
+    ))
+    db.session.execute(text(
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_uploads_org_idempotency_key "
+        "ON upload_registrations (organization_id, idempotency_key)"
     ))
     db.session.execute(text(
         "ALTER TABLE analytics_recommendations "
@@ -307,6 +404,18 @@ def _ensure_organization_ownership_schema() -> None:
         "END IF; END $$"
     ))
     db.session.execute(text(
+        "CREATE INDEX IF NOT EXISTS ix_activities_user_id "
+        "ON activities (user_id)"
+    ))
+    db.session.execute(text(
+        "DO $$ BEGIN "
+        "IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = "
+        "'activities_user_id_fkey') THEN "
+        "ALTER TABLE activities ADD CONSTRAINT activities_user_id_fkey "
+        "FOREIGN KEY (user_id) REFERENCES users(id); "
+        "END IF; END $$"
+    ))
+    db.session.execute(text(
         "DO $$ BEGIN "
         "IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = "
         "'analytics_recommendations_organization_id_fkey') THEN "
@@ -323,6 +432,31 @@ def _ensure_organization_ownership_schema() -> None:
         db.session.execute(text(
             "ALTER TABLE activities ALTER COLUMN organization_id SET NOT NULL"
         ))
+
+
+def _migrate_legacy_idle_activities() -> None:
+    """Move activities created by older versions into the Pending lifecycle state."""
+    from models.activity import Activity
+    from models.activity_history import ActivityHistory
+
+    legacy_activities = Activity.query.filter_by(status="idle").with_for_update().all()
+    if not legacy_activities:
+        return
+
+    now = datetime.now(timezone.utc)
+    for activity in legacy_activities:
+        previous_updated_at = activity.updated_at
+        if previous_updated_at and previous_updated_at.tzinfo is None:
+            previous_updated_at = previous_updated_at.replace(tzinfo=timezone.utc)
+        db.session.add(ActivityHistory(
+            activity_id=activity.id,
+            previous_status="idle",
+            new_status="pending",
+            execution_time=(now - previous_updated_at).total_seconds() if previous_updated_at else None,
+        ))
+        activity.status = "pending"
+        activity.updated_at = now
+    logger.info("Migrated %d legacy idle activities to pending", len(legacy_activities))
 
 
 # ---------------------------------------------------------------------------
